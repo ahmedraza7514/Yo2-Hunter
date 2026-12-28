@@ -446,7 +446,8 @@ class AutomationAccessibilityService : AccessibilityService() {
             AutomationStateMachine.addLog("Direct envelope — tapping Open", "FLOW")
             // Tap Open with retries — one missed tap must not lose the claim.
             repeat(3) { attempt ->
-                if (openBtn != null) tapTarget(openBtn) else tapPoint(OPEN_X, OPEN_Y)
+                val ob = openBtn
+                if (ob != null) tapTarget(ob) else tapPoint(OPEN_X, OPEN_Y)
                 delay(700)
                 val t = TargetDetection.scanScreen(
                     rootInActiveWindow,
