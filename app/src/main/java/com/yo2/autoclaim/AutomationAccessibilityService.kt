@@ -22,7 +22,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /**
- * Yo2 Hunter v2 — automation engine.
+ * Yo2 Hunter v3.0 — automation engine.
+ * v3.0 (2026-12-27): priority OPEN > x599999 > x99999 > x39999 > x9999,
+ * least-remaining-timer first, pending-countdown queue with expiry.
  *
  * Detection: accessibility text nodes (old app's proven approach, ~350 ms scan)
  * with a screenshot colour fallback. Flow per YO2-HUNTER spec:
@@ -71,6 +73,16 @@ class AutomationAccessibilityService : AccessibilityService() {
     // the bubbles never appeared or appeared but read too bright.
     private var lastBubbleLum = -1f
 
+    // v3.0 pending queue: countdowns left behind for a higher-priority
+    // banner, remembered with expiry so they can be picked up again.
+    // Honest limit: accessibility gives no room ID/deep link, so we cannot
+    // navigate back into a specific room; instead, while a pending bag is
+    // alive the watcher taps the next banner at once (throttle bypassed),
+    // which is the best achievable route back in.
+    private val pendingQueue = ArrayDeque<PendingEnvelope>()
+    @Volatile private var currentAmount: Int? = null
+    @Volatile private var currentExpiryMs: Long = 0L
+
     private val stateListener: () -> Unit = {
         overlayManager?.refresh()
         if (AutomationStateMachine.isRunning()) {
@@ -98,7 +110,7 @@ class AutomationAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         isServiceConnected = true
-        AutomationStateMachine.addLog("Accessibility Service Connected & Ready", "SUCCESS")
+        AutomationStateMachine.addLog("Yo2 Hunter v3.0 — Accessibility Service Connected & Ready", "SUCCESS")
         AutomationStateMachine.addListener(stateListener)
         if (AutomationStateMachine.isRunning()) {
             startScanLoop()
@@ -183,7 +195,10 @@ class AutomationAccessibilityService : AccessibilityService() {
         )
         val banner = targets.firstOrNull { it.targetType == TargetDetection.TargetType.FLOATING_ENVELOPE }
         val now = System.currentTimeMillis()
-        if (banner != null && now - lastBannerTapMs > BANNER_THROTTLE_MS) {
+        prunePending(now)
+        val throttle = if (pendingQueue.isNotEmpty()) 800L else BANNER_THROTTLE_MS
+        if (banner != null && now - lastBannerTapMs > throttle) {
+            currentAmount = banner.amount
             lastBannerTapMs = now
             AutomationStateMachine.onEnvelopeDetected(banner.textSnippet.take(40))
             startRoomFlow(banner, null, null)
@@ -241,6 +256,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                                 )
                             }
                             if (tb.present && !flowRunning) {
+                                currentAmount = null
                                 lastBannerTapMs = System.currentTimeMillis()
                                 AutomationStateMachine.onEnvelopeDetected(
                                     "visual banner red=${"%.2f".format(tb.redRatio)}"
@@ -292,7 +308,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         } else if (visualTapX != null && visualTapY != null) {
             tapXY(visualTapX, visualTapY)
         }
-        delay(900)
+        delay(650)
 
         // 2) Tips dialog → OK.
         handleTipsDialog()
@@ -419,6 +435,13 @@ class AutomationAccessibilityService : AccessibilityService() {
 
         // 4b) COUNTDOWN — fast-tap until Open appears.
         val cdSeconds = countdown?.countdownSeconds
+        if (cdSeconds != null) {
+            currentExpiryMs = System.currentTimeMillis() + cdSeconds * 1000L
+        }
+        AutomationStateMachine.addLog(
+            "Countdown x${currentAmount ?: "?"} timer=${cdSeconds ?: "?"}s queue=${pendingQueue.size}",
+            "FLOW"
+        )
         AutomationStateMachine.onCountdownRunning(cdSeconds)
         val tapDeadline = System.currentTimeMillis() +
             minOf(((cdSeconds ?: 180) + 45) * 1000L, 7 * 60 * 1000L)
@@ -452,7 +475,25 @@ class AutomationAccessibilityService : AccessibilityService() {
             val freshBanner = targets.firstOrNull { it.targetType == TargetDetection.TargetType.FLOATING_ENVELOPE }
             if (freshBanner != null && now - lastPreemptTapMs > 2500) {
                 lastPreemptTapMs = now
-                AutomationStateMachine.addLog("Direct banner preempted countdown", "FLOW")
+                val remaining = remainingSec(now)
+                // Node banner kind is unreadable; a known big amount or an
+                // unreadable one switches per priority, a known small one
+                // does not steal a bigger/near-open countdown.
+                if (!EnvelopePriority.shouldSwitch(currentAmount, remaining, false, freshBanner.amount)) {
+                    if (now - lastStayLogMs > 4000) {
+                        lastStayLogMs = now
+                        AutomationStateMachine.addLog(
+                            "Banner x${freshBanner.amount ?: "?"} lower priority — staying (cur x${currentAmount ?: "?"} ${remaining ?: "?"}s)",
+                            "FLOW"
+                        )
+                    }
+                } else {
+                queueCurrent(now)
+                AutomationStateMachine.addLog(
+                    "Priority banner x${freshBanner.amount ?: "?"} preempted countdown (cur queued, queue=${pendingQueue.size})",
+                    "FLOW"
+                )
+                currentAmount = freshBanner.amount
                 tapTarget(freshBanner)
                 delay(900)
                 handleTipsDialog()
@@ -469,6 +510,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                     tapTarget(directNow)
                     verifyClaim(enteredRoom = true)
                     return
+                }
                 }
             }
             // PRIORITY RULE (visual): the banner is canvas-drawn, so it NEVER
@@ -509,17 +551,31 @@ class AutomationAccessibilityService : AccessibilityService() {
                                 }
                                 reads++
                             }
-                            if (verdict != VisualDetection.BannerKind.DIRECT) {
+                            val remainingV = remainingSec(now)
+                            val switchV = when (verdict) {
+                                VisualDetection.BannerKind.DIRECT -> true
+                                // UNKNOWN after 3 reads: fail-to-action only
+                                // if current bag is not about to open.
+                                VisualDetection.BannerKind.UNKNOWN ->
+                                    (remainingV ?: Int.MAX_VALUE) > 59
+                                VisualDetection.BannerKind.COUNTDOWN ->
+                                    EnvelopePriority.shouldSwitch(
+                                        currentAmount, remainingV, false, null
+                                    )
+                            }
+                            if (!switchV) {
                                 if (now - lastStayLogMs > 4000) {
                                     lastStayLogMs = now
                                     AutomationStateMachine.addLog(
-                                        "Banner during countdown is $verdict (x$reads) — staying on countdown",
+                                        "Banner during countdown is $verdict (x$reads) — staying (cur x${currentAmount ?: "?"} ${remainingV ?: "?"}s)",
                                         "FLOW"
                                     )
                                 }
                             } else {
+                            queueCurrent(now)
+                            currentAmount = null
                             AutomationStateMachine.addLog(
-                                "Priority banner during countdown — switching",
+                                "Priority banner ($verdict) during countdown — switching, cur queued (queue=${pendingQueue.size})",
                                 "FLOW"
                             )
                             tapXY(freshTapX, tb.tapY)
@@ -576,6 +632,9 @@ class AutomationAccessibilityService : AccessibilityService() {
             }
             // Fast-tap the countdown label (fresh bounds each cycle).
             val cdNow = targets.firstOrNull { it.targetType == TargetDetection.TargetType.COUNTDOWN_LABEL }
+            if (cdNow?.countdownSeconds != null) {
+                currentExpiryMs = now + cdNow.countdownSeconds * 1000L
+            }
             if (cdNow != null) {
                 popupMissingSince = 0L
                 lastPopupSeenMs = now
@@ -621,6 +680,32 @@ class AutomationAccessibilityService : AccessibilityService() {
         }
         AutomationStateMachine.onClaimFailed("countdown timeout")
         exitFlow()
+    }
+
+    private fun remainingSec(nowMs: Long): Int? =
+        if (currentExpiryMs > 0L) ((currentExpiryMs - nowMs) / 1000L).toInt() else null
+
+    /** Remember the countdown we are leaving, with its expiry (v3.0). */
+    private fun queueCurrent(nowMs: Long) {
+        if (currentExpiryMs > nowMs + 3000) {
+            pendingQueue.addLast(PendingEnvelope(currentAmount, currentExpiryMs, nowMs))
+            while (pendingQueue.size > 5) pendingQueue.removeFirst()
+        }
+        currentExpiryMs = 0L
+    }
+
+    private fun prunePending(nowMs: Long) {
+        val it = pendingQueue.iterator()
+        while (it.hasNext()) {
+            val p = it.next()
+            if (p.expiryMs <= nowMs) {
+                it.remove()
+                AutomationStateMachine.addLog(
+                    "Pending x${p.amount ?: "?"} expired — dropped (queue=${pendingQueue.size})",
+                    "FLOW"
+                )
+            }
+        }
     }
 
     private suspend fun handleTipsDialog() {

@@ -40,7 +40,7 @@ class OverlayManager(private val context: Context) {
             }
 
             val title = TextView(context).apply {
-                text = "Yo2 Auto-Claim"
+                text = "Yo2 Hunter v3.0"
                 setTextColor(Color.WHITE)
                 textSize = 12f
                 setPadding(24, 10, 24, 0)
@@ -91,8 +91,8 @@ class OverlayManager(private val context: Context) {
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
-                x = 24
-                y = 140
+                x = 0
+                y = (140 * context.resources.displayMetrics.density).toInt()
             }
 
             attachDrag(rootView!!, params!!)

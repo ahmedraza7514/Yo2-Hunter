@@ -1,432 +1,387 @@
 package com.yo2.autoclaim
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
+import android.widget.TextView
+import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 
-private val BgColor = Color(0xFF0B0F19)
-private val CardColor = Color(0xFF121A2E)
-private val AccentRed = Color(0xFFE11D48)
-private val GoldColor = Color(0xFFFBBF24)
-private val MutedText = Color(0xFF94A3B8)
+/**
+ * v3.0.2: plain Android Views UI (no Compose / no AndroidX).
+ * The Compose build crashed on open on the user's phone; the engine never
+ * needed Compose, so the UI is now programmatic Views only.
+ * onCreate is wrapped in try/catch: any crash shows its stack trace on
+ * screen (and writes crash.txt) so it can be diagnosed from a screenshot.
+ */
+class MainActivity : Activity() {
 
-class MainActivity : ComponentActivity() {
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var prefs: AppPreferences
+
+    private var statusView: TextView? = null
+    private var startStopButton: Button? = null
+    private var statsView: TextView? = null
+    private var logsView: TextView? = null
+    private var permView: TextView? = null
+    private var settingsBox: LinearLayout? = null
+
+    private val refreshRunnable = object : Runnable {
+        override fun run() {
+            try { refresh() } catch (e: Throwable) { /* UI refresh is best-effort */ }
+            handler.postDelayed(this, 500)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = AccentRed,
-                    background = BgColor,
-                    surface = CardColor
-                )
-            ) {
-                MainScreen(this)
-            }
+        try {
+            prefs = AppPreferences(this)
+            setContentView(buildUi())
+            showPreviousCrashIfAny()
+        } catch (t: Throwable) {
+            showCrash(t)
         }
     }
-}
 
-@Composable
-private fun MainScreen(activity: MainActivity) {
-    val context = activity
-    val prefs = remember { AppPreferences(context) }
-
-    var tick by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(500)
-            tick++
-        }
+    override fun onResume() {
+        super.onResume()
+        handler.removeCallbacks(refreshRunnable)
+        handler.post(refreshRunnable)
     }
-    @Suppress("UNUSED_EXPRESSION") tick // drives recomposition
 
-    val running = AutomationStateMachine.isRunning()
-    val state = AutomationStateMachine.currentState
-    val stats = AutomationStateMachine.getStats()
-    val logs = AutomationStateMachine.getLogs()
-    val sessionMs = AutomationStateMachine.sessionElapsedMs()
+    override fun onPause() {
+        handler.removeCallbacks(refreshRunnable)
+        super.onPause()
+    }
 
-    val a11yEnabled = isAccessibilityEnabled(context)
-    val overlayEnabled = Settings.canDrawOverlays(context)
-    val batteryIgnored = isBatteryIgnored(context)
+    // ---------- crash safety ----------
+    private fun showCrash(t: Throwable) {
+        val sw = StringWriter()
+        t.printStackTrace(PrintWriter(sw))
+        val text = "Yo2 Hunter crash ho gaya. Ye screenshot Muse ko bhej dein:\n\n$sw"
+        try { File(filesDir, "crash.txt").writeText(text) } catch (e: Throwable) { }
+        try {
+            val tv = TextView(this)
+            tv.text = text
+            tv.setTextColor(Color.RED)
+            tv.textSize = 12f
+            tv.setPadding(dp(16), dp(16), dp(16), dp(16))
+            tv.setTextIsSelectable(true)
+            val scroll = ScrollView(this)
+            scroll.addView(tv)
+            setContentView(scroll)
+        } catch (e: Throwable) { }
+    }
 
-    var showSettings by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BgColor)
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp)
-    ) {
-        // Header
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(AccentRed),
-                contentAlignment = Alignment.Center
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_launcher_foreground),
-                    contentDescription = null,
-                    modifier = Modifier.size(52.dp)
-                )
+    private fun showPreviousCrashIfAny() {
+        try {
+            val f = File(filesDir, "crash.txt")
+            if (f.exists()) {
+                val old = f.readText()
+                f.delete()
+                logsView?.text = "Pichla crash:\n$old"
             }
-            Column(modifier = Modifier.padding(start = 12.dp)) {
-                Text("Yo2 Auto-Claim", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text("Reliable Red Envelope Assistant", color = MutedText, fontSize = 12.sp)
+        } catch (e: Throwable) { }
+    }
+
+    // ---------- UI ----------
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun text(s: String, size: Float, color: Int, bold: Boolean = false): TextView {
+        val tv = TextView(this)
+        tv.text = s
+        tv.textSize = size
+        tv.setTextColor(color)
+        if (bold) tv.typeface = Typeface.DEFAULT_BOLD
+        return tv
+    }
+
+    private fun card(): LinearLayout {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        val bg = GradientDrawable()
+        bg.setColor(Color.parseColor("#121A2E"))
+        bg.cornerRadius = dp(12).toFloat()
+        box.background = bg
+        box.setPadding(dp(14), dp(12), dp(14), dp(12))
+        val lp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        lp.topMargin = dp(10)
+        box.layoutParams = lp
+        return box
+    }
+
+    private fun button(label: String, bgColor: String, onClick: () -> Unit): Button {
+        val b = Button(this)
+        b.text = label
+        b.setTextColor(Color.WHITE)
+        b.isAllCaps = false
+        val bg = GradientDrawable()
+        bg.setColor(Color.parseColor(bgColor))
+        bg.cornerRadius = dp(10).toFloat()
+        b.background = bg
+        val lp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        lp.topMargin = dp(8)
+        b.layoutParams = lp
+        b.setOnClickListener { try { onClick() } catch (t: Throwable) { showCrash(t) } }
+        return b
+    }
+
+    private fun buildUi(): View {
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(Color.parseColor("#0B0F19"))
+        root.setPadding(dp(16), dp(16), dp(16), dp(24))
+
+        root.addView(text("Yo2 Hunter v3.0.2", 22f, Color.WHITE, true))
+        root.addView(text("Priority: Open > 599999 > 99999 > 39999 > 9999", 13f, Color.parseColor("#94A3B8")))
+
+        statusView = text("SERVICE IDLE", 14f, Color.parseColor("#94A3B8"), true)
+        statusView!!.setPadding(0, dp(12), 0, 0)
+        root.addView(statusView)
+
+        startStopButton = button("Start Automation", "#16A34A") {
+            if (AutomationStateMachine.isRunning()) {
+                ForegroundAutomationService.stop(this)
+                AutomationStateMachine.stop("main screen stop")
+            } else {
+                ForegroundAutomationService.start(this)
             }
-            Spacer(modifier = Modifier.weight(1f))
-            OutlinedButton(onClick = { showSettings = !showSettings }) {
-                Text("⚙", fontSize = 16.sp)
-            }
+            refresh()
+        }
+        root.addView(startStopButton)
+
+        // Stats
+        val statsCard = card()
+        statsView = text("", 15f, Color.WHITE)
+        statsCard.addView(statsView)
+        statsCard.addView(button("Reset Counters", "#334155") {
+            AutomationStateMachine.resetStats(); refresh()
+        })
+        root.addView(statsCard)
+
+        // Setup checklist (Roman Urdu)
+        val setupCard = card()
+        setupCard.addView(text("Pehli Dafa Setup", 16f, Color.WHITE, true))
+        setupCard.addView(text(
+            "1) Neeche Accessibility Service ON karein (Yo2 Hunter select karke Allow).\n" +
+            "2) Overlay / doosri apps ke upar dikhai dene ki permission ON karein.\n" +
+            "3) Battery optimization OFF karein (app ko Unrestricted / No restrictions par rakhein), warna mobile app ko band kar dega.\n" +
+            "4) Phir Start Automation dabayein aur Yo2 app khol kar home/profile screen par intezar karein.\n" +
+            "Note: Android 11 ya us se naya mobile behtar hai; purane mobile par banner detection kamzor ho sakti hai. Xiaomi/Oppo/Vivo par Autostart bhi ON karein.",
+            13f, Color.parseColor("#CBD5E1")
+        ))
+        root.addView(setupCard)
+
+        // Permissions
+        val permCard = card()
+        permCard.addView(text("Permissions", 16f, Color.WHITE, true))
+        permView = text("", 14f, Color.WHITE)
+        permCard.addView(permView)
+        permCard.addView(button("Accessibility Settings Kholein", "#E11D48") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        })
+        permCard.addView(button("Overlay Permission Kholein", "#E11D48") {
+            startActivity(Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            ))
+        })
+        permCard.addView(button("Battery Optimization Kholein", "#E11D48") {
+            startActivity(Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$packageName")
+            ))
+        })
+        root.addView(permCard)
+
+        // Settings (collapsed)
+        settingsBox = buildSettings()
+        settingsBox!!.visibility = View.GONE
+        root.addView(button("Settings (Detection & Timing)", "#334155") {
+            settingsBox!!.visibility =
+                if (settingsBox!!.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        })
+        root.addView(settingsBox)
+
+        // Logs
+        val logsCard = card()
+        logsCard.addView(text("Live Activity Logs", 16f, Color.WHITE, true))
+        logsView = text("No activity yet.", 12f, Color.parseColor("#CBD5E1"))
+        logsView!!.typeface = Typeface.MONOSPACE
+        logsView!!.setTextIsSelectable(true)
+        logsCard.addView(logsView)
+        logsCard.addView(button("Clear Logs", "#334155") {
+            AutomationStateMachine.clearLogs(); refresh()
+        })
+        root.addView(logsCard)
+
+        val scroll = ScrollView(this)
+        scroll.setBackgroundColor(Color.parseColor("#0B0F19"))
+        scroll.addView(root)
+        return scroll
+    }
+
+    private fun buildSettings(): LinearLayout {
+        val box = card()
+        box.addView(text("Detection & Timing Configuration", 16f, Color.WHITE, true))
+
+        fun field(label: String, value: String): EditText {
+            val tv = text(label, 12f, Color.parseColor("#94A3B8"))
+            tv.setPadding(0, dp(10), 0, 0)
+            box.addView(tv)
+            val et = EditText(this)
+            et.setText(value)
+            et.setTextColor(Color.WHITE)
+            et.setHintTextColor(Color.parseColor("#64748B"))
+            et.textSize = 13f
+            et.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            box.addView(et)
+            return et
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        val fPackages = field("Target Packages (comma separated)", prefs.targetPackages)
+        val fEnvelope = field("Envelope Match Keywords", prefs.envelopeKeywords)
+        val fOpen = field("Open Button Keywords", prefs.openKeywords)
+        val fSuccess = field("Success Keywords", prefs.successKeywords)
 
-        // Status pill
-        val statusText = when {
+        val scanLabel = text("Scan Loop Interval: ${prefs.scanIntervalMs} ms", 13f, Color.WHITE)
+        scanLabel.setPadding(0, dp(10), 0, 0)
+        box.addView(scanLabel)
+        val seek = SeekBar(this)
+        seek.max = 850 // 150..1000 ms
+        seek.progress = (prefs.scanIntervalMs - 150).toInt().coerceIn(0, 850)
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                scanLabel.text = "Scan Loop Interval: ${p + 150} ms"
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+        box.addView(seek)
+
+        fun toggle(label: String, checked: Boolean): Switch {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            val tv = text(label, 13f, Color.WHITE)
+            tv.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            row.addView(tv)
+            val sw = Switch(this)
+            sw.isChecked = checked
+            row.addView(sw)
+            box.addView(row)
+            return sw
+        }
+
+        val tSound = toggle("Claim Success Sound", prefs.enableSound)
+        val tVibration = toggle("Claim Success Vibration", prefs.enableVibration)
+        val tOverlay = toggle("Show Floating Overlay", prefs.showFloatingOverlay)
+
+        val savedMsg = text("", 12f, Color.parseColor("#4ADE80"))
+        box.addView(button("Save Settings", "#E11D48") {
+            prefs.targetPackages = fPackages.text.toString()
+            prefs.envelopeKeywords = fEnvelope.text.toString()
+            prefs.openKeywords = fOpen.text.toString()
+            prefs.successKeywords = fSuccess.text.toString()
+            prefs.scanIntervalMs = (seek.progress + 150).toLong()
+            prefs.enableSound = tSound.isChecked
+            prefs.enableVibration = tVibration.isChecked
+            prefs.showFloatingOverlay = tOverlay.isChecked
+            savedMsg.text = "Settings saved"
+            AutomationStateMachine.addLog("Settings updated", "INFO")
+        })
+        box.addView(savedMsg)
+        return box
+    }
+
+    private fun refresh() {
+        val running = AutomationStateMachine.isRunning()
+        val state = AutomationStateMachine.currentState
+        val stats = AutomationStateMachine.getStats()
+        val logs = AutomationStateMachine.getLogs()
+
+        statusView?.text = when {
             !running -> "SERVICE IDLE"
             state == AutomationState.PAUSED -> "PAUSED"
             else -> "SERVICE RUNNING"
         }
-        val statusColor = when {
-            !running -> MutedText
-            state == AutomationState.PAUSED -> GoldColor
-            else -> Color(0xFF4ADE80)
-        }
-        Text(statusText, color = statusColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        statusView?.setTextColor(when {
+            !running -> Color.parseColor("#94A3B8")
+            state == AutomationState.PAUSED -> Color.parseColor("#FBBF24")
+            else -> Color.parseColor("#4ADE80")
+        })
 
-        Spacer(modifier = Modifier.height(12.dp))
+        startStopButton?.text = if (running) "Stop Automation" else "Start Automation"
+        val bg = GradientDrawable()
+        bg.setColor(Color.parseColor(if (running) "#E11D48" else "#16A34A"))
+        bg.cornerRadius = dp(10).toFloat()
+        startStopButton?.background = bg
 
-        // Start / Stop
-        if (!running) {
-            Button(
-                onClick = { ForegroundAutomationService.start(context) },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A)),
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("▶  Start Automation", color = Color.White) }
-        } else {
-            Button(
-                onClick = {
-                    ForegroundAutomationService.stop(context)
-                    AutomationStateMachine.stop("main screen stop")
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = AccentRed),
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("■  Stop Automation", color = Color.White) }
-        }
+        statsView?.text =
+            "Claimed: ${stats.claimed}    Failed/Missed: ${stats.failed}\n" +
+            "Detected: ${stats.detected}    Session: ${formatDuration(AutomationStateMachine.sessionElapsedMs())}\n" +
+            "Accessibility: ${if (AutomationAccessibilityService.isServiceConnected) "Connected" else "Off"}"
 
-        Spacer(modifier = Modifier.height(16.dp))
+        permView?.text =
+            "${mark(isAccessibilityEnabled(this))} Accessibility Service\n" +
+            "${mark(Settings.canDrawOverlays(this))} Display Over Other Apps\n" +
+            "${mark(isBatteryIgnored(this))} Ignore Battery Optimization"
 
-        // Stats
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            StatCard("Claimed", stats.claimed.toString(), Modifier.weight(1f))
-            StatCard("Failed / Missed", stats.failed.toString(), Modifier.weight(1f))
-            StatCard("Session", formatDuration(sessionMs), Modifier.weight(1f))
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            StatCard("Detected", stats.detected.toString(), Modifier.weight(1f))
-            StatCard(
-                "Accessibility",
-                if (AutomationAccessibilityService.isServiceConnected) "Connected" else "Off",
-                Modifier.weight(1f)
-            )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            OutlinedButton(onClick = { AutomationStateMachine.resetStats() }) {
-                Text("Reset Counters", fontSize = 12.sp)
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Permissions
-        Text("Permissions", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        Spacer(modifier = Modifier.height(8.dp))
-        PermissionRow("Accessibility Service", a11yEnabled) {
-            activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
-        PermissionRow("Display Over Other Apps", overlayEnabled) {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:${context.packageName}")
-            )
-            activity.startActivity(intent)
-        }
-        PermissionRow("Ignore Battery Optimization", batteryIgnored) {
-            val intent = Intent(
-                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                Uri.parse("package:${context.packageName}")
-            )
-            activity.startActivity(intent)
-        }
-
-        if (showSettings) {
-            Spacer(modifier = Modifier.height(16.dp))
-            SettingsSection(prefs)
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Logs
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Live Activity Logs", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.weight(1f))
-            OutlinedButton(onClick = { AutomationStateMachine.clearLogs() }) {
-                Text("Clear Logs", fontSize = 12.sp)
-            }
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        Card(
-            colors = CardDefaults.cardColors(containerColor = CardColor),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                if (logs.isEmpty()) {
-                    Text("No activity yet.", color = MutedText, fontSize = 12.sp)
-                } else {
-                    logs.take(40).forEach { entry ->
-                        Text(
-                            "${entry.time}  ${entry.message}",
-                            color = logColor(entry.tag),
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
+        logsView?.text = if (logs.isEmpty()) "No activity yet."
+            else logs.take(40).joinToString("\n") { "${it.time}  ${it.message}" }
     }
-}
 
-@Composable
-private fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = CardColor),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(value, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text(label, color = MutedText, fontSize = 11.sp)
+    private fun mark(ok: Boolean): String = if (ok) "[ON] " else "[OFF]"
+
+    private fun formatDuration(ms: Long): String {
+        if (ms <= 0) return "00:00"
+        val totalSec = ms / 1000
+        return "%02d:%02d".format(totalSec / 60, totalSec % 60)
+    }
+
+    private fun isAccessibilityEnabled(context: Context): Boolean {
+        return try {
+            val enabled = Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ) ?: return false
+            enabled.contains(context.packageName, ignoreCase = true)
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun isBatteryIgnored(context: Context): Boolean {
+        return try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            pm.isIgnoringBatteryOptimizations(context.packageName)
+        } catch (e: Exception) {
+            false
         }
     }
 }
-
-@Composable
-private fun PermissionRow(label: String, granted: Boolean, onOpen: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            if (granted) "✔" else "✖",
-            color = if (granted) Color(0xFF4ADE80) else AccentRed,
-            fontSize = 14.sp
-        )
-        Text(
-            label, color = Color.White, fontSize = 13.sp,
-            modifier = Modifier
-                .padding(start = 8.dp)
-                .weight(1f)
-        )
-        if (!granted) {
-            OutlinedButton(onClick = onOpen) { Text("Open", fontSize = 12.sp) }
-        }
-    }
-}
-
-@Composable
-private fun SettingsSection(prefs: AppPreferences) {
-    var targetPackages by remember { mutableStateOf(prefs.targetPackages) }
-    var envelopeKeywords by remember { mutableStateOf(prefs.envelopeKeywords) }
-    var openKeywords by remember { mutableStateOf(prefs.openKeywords) }
-    var successKeywords by remember { mutableStateOf(prefs.successKeywords) }
-    var scanInterval by remember { mutableStateOf(prefs.scanIntervalMs.toFloat()) }
-    var soundOn by remember { mutableStateOf(prefs.enableSound) }
-    var vibrationOn by remember { mutableStateOf(prefs.enableVibration) }
-    var overlayOn by remember { mutableStateOf(prefs.showFloatingOverlay) }
-    var savedMsg by remember { mutableStateOf("") }
-
-    Card(
-        colors = CardDefaults.cardColors(containerColor = CardColor),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(
-                "Detection & Timing Configuration",
-                color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            SettingsField("Target Packages (comma separated)", targetPackages) { targetPackages = it }
-            SettingsField("Envelope Match Keywords", envelopeKeywords) { envelopeKeywords = it }
-            SettingsField("Open Button Keywords", openKeywords) { openKeywords = it }
-            SettingsField("Success Keywords", successKeywords) { successKeywords = it }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                "Scan Loop Interval: ${scanInterval.toInt()} ms",
-                color = Color.White, fontSize = 13.sp
-            )
-            Slider(
-                value = scanInterval,
-                onValueChange = { scanInterval = it },
-                valueRange = 150f..1000f
-            )
-
-            SettingsToggle("Claim Success Sound", soundOn) { soundOn = it }
-            SettingsToggle("Claim Success Vibration", vibrationOn) { vibrationOn = it }
-            SettingsToggle("Show Floating Overlay", overlayOn) { overlayOn = it }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            Button(
-                onClick = {
-                    prefs.targetPackages = targetPackages
-                    prefs.envelopeKeywords = envelopeKeywords
-                    prefs.openKeywords = openKeywords
-                    prefs.successKeywords = successKeywords
-                    prefs.scanIntervalMs = scanInterval.toLong()
-                    prefs.enableSound = soundOn
-                    prefs.enableVibration = vibrationOn
-                    prefs.showFloatingOverlay = overlayOn
-                    savedMsg = "Settings saved ✔"
-                    AutomationStateMachine.addLog("Settings updated", "INFO")
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = AccentRed),
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Save Settings", color = Color.White) }
-            if (savedMsg.isNotEmpty()) {
-                Text(savedMsg, color = Color(0xFF4ADE80), fontSize = 12.sp)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsField(label: String, value: String, onChange: (String) -> Unit) {
-    Text(label, color = MutedText, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = false,
-        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, color = Color.White)
-    )
-}
-
-@Composable
-private fun SettingsToggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
-}
-
-private fun logColor(tag: String): Color = when (tag) {
-    "CLAIM", "SUCCESS", "START" -> Color(0xFF4ADE80)
-    "FAIL", "STOP" -> Color(0xFFF87171)
-    "DETECT", "COUNT" -> GoldColor
-    "WARN", "PAUSE" -> Color(0xFFFBBF24)
-    else -> Color(0xFFCBD5E1)
-}
-
-private fun formatDuration(ms: Long): String {
-    if (ms <= 0) return "00:00"
-    val totalSec = ms / 1000
-    val m = totalSec / 60
-    val s = totalSec % 60
-    return "%02d:%02d".format(m, s)
-}
-
-private fun isAccessibilityEnabled(context: Context): Boolean {
-    return try {
-        val enabled = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        enabled.contains(context.packageName, ignoreCase = true)
-    } catch (e: Exception) {
-        false
-    }
-}
-
-private fun isBatteryIgnored(context: Context): Boolean {
-    return try {
-        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-        pm.isIgnoringBatteryOptimizations(context.packageName)
-    } catch (e: Exception) {
-        false
-    }
-}
-
-// Kept for API parity with the old app (foreground service type on newer APIs).
-@Suppress("unused")
-private fun isAtLeastApi34(): Boolean = Build.VERSION.SDK_INT >= 34
