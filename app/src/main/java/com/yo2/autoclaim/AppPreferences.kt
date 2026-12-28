@@ -65,7 +65,7 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit().putInt(KEY_MIN_AMOUNT, value).apply()
 
     var visualIntervalMs: Long
-        get() = prefs.getLong(KEY_VISUAL_INTERVAL_MS, 450L)
+        get() = prefs.getLong(KEY_VISUAL_INTERVAL_MS, 300L)
         set(value) = prefs.edit().putLong(KEY_VISUAL_INTERVAL_MS, value).apply()
 
     var templateThreshold: Float
@@ -111,7 +111,7 @@ class AppPreferences(context: Context) {
         const val DEFAULT_ENVELOPE_KEYWORDS = "Red Packet,Red Envelope,Envelope,红包,搶紅包,Lucky Bag,🧧,send,x9999,x39999,x99999"
         const val DEFAULT_MAX_RETRIES = 3
         const val DEFAULT_OPEN_KEYWORDS = "Open,Claim,開,开,Get,Tap to open,领取,搶"
-        const val DEFAULT_SCAN_INTERVAL_MS = 350L
+        const val DEFAULT_SCAN_INTERVAL_MS = 200L
         const val DEFAULT_SUCCESS_KEYWORDS = "Coins received,Claimed,Congratulations,Success,恭喜获得,已领取,金币"
         const val DEFAULT_TARGET_PACKAGES = "com.yotwo.sealion,com.yo2.live,com.yo2.chat,com.yo2.app"
 

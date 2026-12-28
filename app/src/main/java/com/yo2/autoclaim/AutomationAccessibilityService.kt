@@ -324,7 +324,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         } else if (visualTapX != null && visualTapY != null) {
             tapXY(visualTapX, visualTapY)
         }
-        delay(650)
+        delay(450)
 
         // 2) Tips dialog → OK.
         handleTipsDialog()
@@ -350,7 +350,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                 enteredRoom = true
                 break
             }
-            if (cycle % 2 == 0) {
+            if (true) {
                 val bmp = captureScreen()
                 if (bmp != null) {
                     try {
@@ -366,7 +366,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                 }
             }
             cycle++
-            delay(250)
+            delay(150)
         }
 
         if (!enteredRoom) {
@@ -407,7 +407,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                     verifyClaim(enteredRoom = true)
                     return
                 }
-                if (watchCycle % 3 == 0) {
+                if (watchCycle % 2 == 0) {
                     val bmp = captureScreen()
                     if (bmp != null) {
                         try {
@@ -444,7 +444,23 @@ class AutomationAccessibilityService : AccessibilityService() {
         // 4a) DIRECT — tap Open now.
         if (openBtn != null || visualReady != null) {
             AutomationStateMachine.addLog("Direct envelope — tapping Open", "FLOW")
-            if (openBtn != null) tapTarget(openBtn) else tapPoint(OPEN_X, OPEN_Y)
+            // Tap Open with retries — one missed tap must not lose the claim.
+            repeat(3) { attempt ->
+                if (openBtn != null) tapTarget(openBtn) else tapPoint(OPEN_X, OPEN_Y)
+                delay(700)
+                val t = TargetDetection.scanScreen(
+                    rootInActiveWindow,
+                    prefs.getEnvelopeKeywordsList() + prefs.getSpecialTargetList(),
+                    prefs.getOpenKeywordsList(),
+                    prefs.getSuccessKeywordsList()
+                )
+                if (t.any { isRealConfirmation(it) }) return@repeat
+                val stillOpen = t.firstOrNull {
+                    it.targetType == TargetDetection.TargetType.OPEN_BUTTON
+                }
+                if (stillOpen == null && attempt > 0) return@repeat
+                if (stillOpen != null) openBtn = stillOpen
+            }
             verifyClaim(enteredRoom = true)
             return
         }
@@ -534,7 +550,7 @@ class AutomationAccessibilityService : AccessibilityService() {
             // banner crossing during a countdown. Only a screenshot can.
             // Check the top strip about once a second; a fresh banner preempts
             // the countdown immediately (direct envelopes are first priority).
-            if (now - lastVisualPreemptMs > 350) {
+            if (now - lastVisualPreemptMs > 250) {
                 lastVisualPreemptMs = now
                 val bmp = captureScreen()
                 if (bmp != null) {

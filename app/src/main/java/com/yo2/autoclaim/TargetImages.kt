@@ -90,9 +90,9 @@ object TargetImages {
                         val sx = x + (i % t.w)
                         val sy = y + (i / t.w)
                         diff += abs(gray[sy * sw + sx] - t.gray[i])
-                        i += 2 // sample every 2nd pixel for speed
+                        i += 3 // sample every 3rd pixel for speed
                     }
-                    val samples = (t.gray.size + 1) / 2
+                    val samples = (t.gray.size + 2) / 3
                     val score = 1f - (diff.toFloat() / samples / 255f)
                     if (score >= threshold && (best == null || score > best.score)) {
                         best = Match(
@@ -102,9 +102,9 @@ object TargetImages {
                             name = t.name
                         )
                     }
-                    x += 4
+                    x += 6
                 }
-                y += 4
+                y += 6
             }
         }
         return best

@@ -129,7 +129,7 @@ private fun MainScreen(activity: MainActivity) {
                 )
             }
             Column(modifier = Modifier.padding(start = 12.dp)) {
-                Text("Yo2 Hunter v3.1", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("Yo2 Hunter v3.2", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text("Priority: Open > 599999 > 99999 > 39999 > 9999", color = MutedText, fontSize = 12.sp)
             }
             Spacer(modifier = Modifier.weight(1f))
