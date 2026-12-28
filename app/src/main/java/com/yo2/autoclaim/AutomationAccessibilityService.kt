@@ -445,7 +445,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         if (openBtn != null || visualReady != null) {
             AutomationStateMachine.addLog("Direct envelope — tapping Open", "FLOW")
             // Tap Open with retries — one missed tap must not lose the claim.
-            repeat(3) { attempt ->
+            repeat(6) { attempt ->
                 val ob = openBtn
                 if (ob != null) tapTarget(ob) else tapPoint(OPEN_X, OPEN_Y)
                 delay(700)
@@ -551,7 +551,7 @@ class AutomationAccessibilityService : AccessibilityService() {
             // banner crossing during a countdown. Only a screenshot can.
             // Check the top strip about once a second; a fresh banner preempts
             // the countdown immediately (direct envelopes are first priority).
-            if (now - lastVisualPreemptMs > 250) {
+            if (now - lastVisualPreemptMs > 150) {
                 lastVisualPreemptMs = now
                 val bmp = captureScreen()
                 if (bmp != null) {
@@ -768,7 +768,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         AutomationStateMachine.onClaimPending()
         // 15s: the result panel can arrive late (measured on a real capture —
         // Open tapped 10:47:21, panel only appeared after the old 10s window).
-        val deadline = System.currentTimeMillis() + 15_000
+        val deadline = System.currentTimeMillis() + 25_000
         var openRetries = 0
         var lastRetryMs = 0L
         var lastVisualMs = 0L
@@ -825,7 +825,7 @@ class AutomationAccessibilityService : AccessibilityService() {
             // Popup still open — re-tap Open a few times.
             val now = System.currentTimeMillis()
             val openBtn = targets.firstOrNull { it.targetType == TargetDetection.TargetType.OPEN_BUTTON }
-            if (openBtn != null && openRetries < prefs.maxRetries && now - lastRetryMs > 2000) {
+            if (openBtn != null && openRetries < prefs.maxRetries && now - lastRetryMs > 1000) {
                 openRetries++
                 lastRetryMs = now
                 tapTarget(openBtn)
