@@ -189,7 +189,7 @@ class AutomationAccessibilityService : AccessibilityService() {
 
         val targets = TargetDetection.scanScreen(
             root,
-            prefs.getEnvelopeKeywordsList(),
+            prefs.getEnvelopeKeywordsList() + prefs.getSpecialTargetList(),
             prefs.getOpenKeywordsList(),
             prefs.getSuccessKeywordsList()
         )
@@ -197,7 +197,9 @@ class AutomationAccessibilityService : AccessibilityService() {
         val now = System.currentTimeMillis()
         prunePending(now)
         val throttle = if (pendingQueue.isNotEmpty()) 800L else BANNER_THROTTLE_MS
-        if (banner != null && now - lastBannerTapMs > throttle) {
+        if (banner != null && prefs.minAmount > 0 && (banner.amount ?: 0) in 1 until prefs.minAmount) {
+            AutomationStateMachine.addLog("Skip x${banner.amount} below min ${prefs.minAmount}", "INFO")
+        } else if (banner != null && now - lastBannerTapMs > throttle) {
             currentAmount = banner.amount
             lastBannerTapMs = now
             AutomationStateMachine.onEnvelopeDetected(banner.textSnippet.take(40))
@@ -227,7 +229,7 @@ class AutomationAccessibilityService : AccessibilityService() {
 
         // Visual fallback for the top banner — runs in its own coroutine so a
         // slow screenshot never blocks the fast node scans.
-        if (now - lastVisualMs > 800 && now - lastBannerTapMs > BANNER_THROTTLE_MS && !visualBusy) {
+        if (now - lastVisualMs > prefs.visualIntervalMs.coerceIn(200L, 2000L) && now - lastBannerTapMs > BANNER_THROTTLE_MS && !visualBusy) {
             lastVisualMs = now
             visualBusy = true
             visualBusySinceMs = now
@@ -254,6 +256,20 @@ class AutomationAccessibilityService : AccessibilityService() {
                                     "VIS red=${"%.2f".format(tb.redRatio)} warm=${"%.2f".format(tb.warmRatio)} present=${tb.present}",
                                     "INFO"
                                 )
+                            }
+                            if (!tb.present && !flowRunning) {
+                                val img = TargetImages.match(
+                                    this@AutomationAccessibilityService, bmp,
+                                    prefs.imagesSyncStamp, prefs.templateThreshold
+                                )
+                                if (img != null) {
+                                    lastBannerTapMs = System.currentTimeMillis()
+                                    AutomationStateMachine.addLog(
+                                        "Target image ${img.name} score=${"%.2f".format(img.score)}",
+                                        "DETECT"
+                                    )
+                                    startRoomFlow(null, img.x, img.y)
+                                }
                             }
                             if (tb.present && !flowRunning) {
                                 currentAmount = null
@@ -324,7 +340,7 @@ class AutomationAccessibilityService : AccessibilityService() {
             val root = rootInActiveWindow
             val targets = TargetDetection.scanScreen(
                 root,
-                prefs.getEnvelopeKeywordsList(),
+                prefs.getEnvelopeKeywordsList() + prefs.getSpecialTargetList(),
                 prefs.getOpenKeywordsList(),
                 prefs.getSuccessKeywordsList()
             )
@@ -373,7 +389,7 @@ class AutomationAccessibilityService : AccessibilityService() {
             while (System.currentTimeMillis() < watchDeadline) {
                 val wTargets = TargetDetection.scanScreen(
                     rootInActiveWindow,
-                    prefs.getEnvelopeKeywordsList(),
+                    prefs.getEnvelopeKeywordsList() + prefs.getSpecialTargetList(),
                     prefs.getOpenKeywordsList(),
                     prefs.getSuccessKeywordsList()
                 )
@@ -454,7 +470,7 @@ class AutomationAccessibilityService : AccessibilityService() {
             val root = rootInActiveWindow
             val targets = TargetDetection.scanScreen(
                 root,
-                prefs.getEnvelopeKeywordsList(),
+                prefs.getEnvelopeKeywordsList() + prefs.getSpecialTargetList(),
                 prefs.getOpenKeywordsList(),
                 prefs.getSuccessKeywordsList()
             )
@@ -501,7 +517,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                 val root2 = rootInActiveWindow
                 val targets2 = TargetDetection.scanScreen(
                     root2,
-                    prefs.getEnvelopeKeywordsList(),
+                    prefs.getEnvelopeKeywordsList() + prefs.getSpecialTargetList(),
                     prefs.getOpenKeywordsList(),
                     prefs.getSuccessKeywordsList()
                 )
@@ -518,7 +534,7 @@ class AutomationAccessibilityService : AccessibilityService() {
             // banner crossing during a countdown. Only a screenshot can.
             // Check the top strip about once a second; a fresh banner preempts
             // the countdown immediately (direct envelopes are first priority).
-            if (now - lastVisualPreemptMs > 500) {
+            if (now - lastVisualPreemptMs > 350) {
                 lastVisualPreemptMs = now
                 val bmp = captureScreen()
                 if (bmp != null) {
@@ -592,7 +608,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                                 val root3 = rootInActiveWindow
                                 val targets3 = TargetDetection.scanScreen(
                                     root3,
-                                    prefs.getEnvelopeKeywordsList(),
+                                    prefs.getEnvelopeKeywordsList() + prefs.getSpecialTargetList(),
                                     prefs.getOpenKeywordsList(),
                                     prefs.getSuccessKeywordsList()
                                 )
@@ -743,7 +759,7 @@ class AutomationAccessibilityService : AccessibilityService() {
             val root = rootInActiveWindow
             val targets = TargetDetection.scanScreen(
                 root,
-                prefs.getEnvelopeKeywordsList(),
+                prefs.getEnvelopeKeywordsList() + prefs.getSpecialTargetList(),
                 prefs.getOpenKeywordsList(),
                 prefs.getSuccessKeywordsList()
             )

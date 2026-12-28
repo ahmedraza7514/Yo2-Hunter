@@ -8,6 +8,10 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import java.io.File
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -21,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -124,7 +129,7 @@ private fun MainScreen(activity: MainActivity) {
                 )
             }
             Column(modifier = Modifier.padding(start = 12.dp)) {
-                Text("Yo2 Hunter v3.0", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("Yo2 Hunter v3.1", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text("Priority: Open > 599999 > 99999 > 39999 > 9999", color = MutedText, fontSize = 12.sp)
             }
             Spacer(modifier = Modifier.weight(1f))
@@ -322,6 +327,36 @@ private fun SettingsSection(prefs: AppPreferences) {
     var vibrationOn by remember { mutableStateOf(prefs.enableVibration) }
     var overlayOn by remember { mutableStateOf(prefs.showFloatingOverlay) }
     var savedMsg by remember { mutableStateOf("") }
+    var instructions by remember { mutableStateOf(prefs.customInstructions) }
+    var specialTarget by remember { mutableStateOf(prefs.specialTargetKeywords) }
+    var minAmount by remember { mutableStateOf(prefs.minAmount.toString()) }
+    var visualInterval by remember { mutableStateOf(prefs.visualIntervalMs.toFloat()) }
+    val ctx = LocalContext.current
+    var imageCount by remember { mutableStateOf(TargetImages.list(ctx).size) }
+    val imagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetMultipleContents()
+    ) { uris ->
+        var added = 0
+        uris.forEachIndexed { i, uri ->
+            try {
+                val input = ctx.contentResolver.openInputStream(uri)
+                if (input != null) {
+                    val out = File(
+                        TargetImages.dir(ctx),
+                        "target_${System.currentTimeMillis()}_$i.jpg"
+                    )
+                    out.outputStream().use { input.copyTo(it) }
+                    added++
+                }
+            } catch (e: Exception) { }
+        }
+        if (added > 0) {
+            prefs.imagesSyncStamp = System.currentTimeMillis()
+            imageCount = TargetImages.list(ctx).size
+            savedMsg = "$added target images sync ho gayi ✔ kul $imageCount"
+            AutomationStateMachine.addLog("Target images synced: $imageCount", "INFO")
+        }
+    }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = CardColor),
@@ -338,6 +373,34 @@ private fun SettingsSection(prefs: AppPreferences) {
             SettingsField("Envelope Match Keywords", envelopeKeywords) { envelopeKeywords = it }
             SettingsField("Open Button Keywords", openKeywords) { openKeywords = it }
             SettingsField("Success Keywords", successKeywords) { successKeywords = it }
+
+            SettingsField("Meri Instructions (save rahengi, app dobara nahi banani paregi)", instructions) { instructions = it }
+            SettingsField("Special Target Keywords (comma separated)", specialTarget) { specialTarget = it }
+            SettingsField("Minimum Amount (0 = sab, maslan 39999)", minAmount) { minAmount = it }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Text("Target Images: $imageCount sync hain", color = Color.White, fontSize = 13.sp)
+            Row(modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = { imagePicker.launch("image/*") }) {
+                    Text("Images Upload + Sync", fontSize = 12.sp)
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                OutlinedButton(onClick = {
+                    TargetImages.clear(ctx)
+                    prefs.imagesSyncStamp = System.currentTimeMillis()
+                    imageCount = 0
+                    savedMsg = "Target images clear ho gayi"
+                }) { Text("Clear", fontSize = 12.sp) }
+            }
+            Text(
+                "Detection Timing (visual check): ${visualInterval.toInt()} ms — kam = fast",
+                color = Color.White, fontSize = 13.sp
+            )
+            Slider(
+                value = visualInterval,
+                onValueChange = { visualInterval = it },
+                valueRange = 200f..1500f
+            )
 
             Spacer(modifier = Modifier.height(8.dp))
             Text(
@@ -365,6 +428,10 @@ private fun SettingsSection(prefs: AppPreferences) {
                     prefs.enableSound = soundOn
                     prefs.enableVibration = vibrationOn
                     prefs.showFloatingOverlay = overlayOn
+                    prefs.customInstructions = instructions
+                    prefs.specialTargetKeywords = specialTarget
+                    prefs.minAmount = minAmount.toIntOrNull() ?: 0
+                    prefs.visualIntervalMs = visualInterval.toLong()
                     savedMsg = "Settings saved ✔"
                     AutomationStateMachine.addLog("Settings updated", "INFO")
                 },
