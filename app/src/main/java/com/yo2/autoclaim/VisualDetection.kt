@@ -92,6 +92,7 @@ object VisualDetection {
         var red = 0
         var warm = 0
         var redXSum = 0L
+        var redYSum = 0L
         var y = top
         while (y < bottom) {
             var x = left
@@ -104,6 +105,7 @@ object VisualDetection {
                 if (rr > 140 && gg < 80 && bb < 90) {
                     red++
                     redXSum += x
+                    redYSum += y
                 } else if (rr > 150 && gg in 60..170 && bb < 130 && rr - bb > 70) {
                     warm++
                 }
@@ -115,7 +117,8 @@ object VisualDetection {
         val warmRatio = if (total == 0) 0f else warm.toFloat() / total
         val present = redRatio >= 0.055f || (redRatio >= 0.04f && warmRatio >= 0.10f)
         val tapX = if (red > 0) (redXSum / red).toInt() else w / 2
-        return TopBannerResult(present, redRatio, warmRatio, tapX, (top + bottom) / 2)
+        val tapY = if (red > 0) (redYSum / red).toInt() else (top + bottom) / 2
+        return TopBannerResult(present, redRatio, warmRatio, tapX, tapY)
     }
 
     /** Which kind of envelope a floating banner carries. */
