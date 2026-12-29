@@ -40,7 +40,7 @@ class OverlayManager(private val context: Context) {
             }
 
             val title = TextView(context).apply {
-                text = "Yo2 Hunter v3.0"
+                text = "Yo2 Hunter v3.4"
                 setTextColor(Color.WHITE)
                 textSize = 12f
                 setPadding(24, 10, 24, 0)
