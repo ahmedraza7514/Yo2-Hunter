@@ -110,7 +110,7 @@ class AutomationAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         isServiceConnected = true
-        AutomationStateMachine.addLog("Yo2 Hunter v3.0 — Accessibility Service Connected & Ready", "SUCCESS")
+        AutomationStateMachine.addLog("Yo2 Hunter v3.4 — Accessibility Service Connected & Ready", "SUCCESS")
         AutomationStateMachine.addListener(stateListener)
         if (AutomationStateMachine.isRunning()) {
             startScanLoop()
@@ -318,13 +318,39 @@ class AutomationAccessibilityService : AccessibilityService() {
         visualTapX: Int?,
         visualTapY: Int?
     ) {
-        // 1) Tap the banner.
+        // 1) Tap the banner. v3.4: the banner scrolls and lives 2-3s, so a
+        // single tap from a stale screenshot often lands where it was, not
+        // where it is (live 2026-12-29: detected, tapped once, screen never
+        // changed, failed 27s later). Retry up to 3 times, each time from a
+        // fresh screenshot, and stop as soon as the screen changes.
         if (banner != null) {
             tapTarget(banner)
+            delay(450)
         } else if (visualTapX != null && visualTapY != null) {
-            tapXY(visualTapX, visualTapY)
+            var tx: Int = visualTapX
+            var ty: Int = visualTapY
+            for (attempt in 1..3) {
+                tapXY(tx, ty)
+                AutomationStateMachine.addLog(
+                    "Banner tap $attempt at $tx,$ty", "FLOW"
+                )
+                delay(700)
+                if (!outOfRoom()) break
+                val bmp = captureScreen()
+                if (bmp != null) {
+                    try {
+                        val tb = VisualDetection.analyzeTopBanner(bmp)
+                        if (!tb.present) break
+                        tx = tb.tapX
+                        ty = tb.tapY
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+            }
+        } else {
+            delay(450)
         }
-        delay(450)
 
         // 2) Tips dialog → OK.
         handleTipsDialog()
@@ -334,9 +360,13 @@ class AutomationAccessibilityService : AccessibilityService() {
         var openBtn: TargetDetection.IdentifiedTarget? = null
         var countdown: TargetDetection.IdentifiedTarget? = null
         var visualReady: VisualDetection.Result? = null
-        val classifyDeadline = System.currentTimeMillis() + 20_000
+        val classifyStart = System.currentTimeMillis()
+        val classifyDeadline = classifyStart + 20_000
         var cycle = 0
         while (System.currentTimeMillis() < classifyDeadline) {
+            // v3.4: still on Recharge/home after 3.5s = tap missed the
+            // banner. Fail fast so the next banner is not missed too.
+            if (System.currentTimeMillis() - classifyStart > 3500 && outOfRoom()) break
             val root = rootInActiveWindow
             val targets = TargetDetection.scanScreen(
                 root,
@@ -742,8 +772,11 @@ class AutomationAccessibilityService : AccessibilityService() {
     }
 
     private suspend fun handleTipsDialog() {
-        val deadline = System.currentTimeMillis() + 6000
+        val startMs = System.currentTimeMillis()
+        val deadline = startMs + 6000
         while (System.currentTimeMillis() < deadline) {
+            // v3.4: banner tap never entered a room -> do not burn 6s here.
+            if (System.currentTimeMillis() - startMs > 1500 && outOfRoom()) return
             val root = rootInActiveWindow ?: return
             val texts = TargetDetection.collectTexts(root)
             val hasTips = texts.any { it.contains("Tips", ignoreCase = true) }
