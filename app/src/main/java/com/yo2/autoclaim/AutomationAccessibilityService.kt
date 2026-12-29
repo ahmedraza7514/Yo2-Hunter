@@ -110,7 +110,7 @@ class AutomationAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         isServiceConnected = true
-        AutomationStateMachine.addLog("Yo2 Hunter v3.4 — Accessibility Service Connected & Ready", "SUCCESS")
+        AutomationStateMachine.addLog("Yo2 Hunter v3.5 — Accessibility Service Connected & Ready", "SUCCESS")
         AutomationStateMachine.addListener(stateListener)
         if (AutomationStateMachine.isRunning()) {
             startScanLoop()
@@ -367,6 +367,11 @@ class AutomationAccessibilityService : AccessibilityService() {
             // v3.4: still on Recharge/home after 3.5s = tap missed the
             // banner. Fail fast so the next banner is not missed too.
             if (System.currentTimeMillis() - classifyStart > 3500 && outOfRoom()) break
+            if (envelopeFinished()) {
+                AutomationStateMachine.onClaimFailed("received completely — exit now")
+                exitFlow()
+                return
+            }
             val root = rootInActiveWindow
             val targets = TargetDetection.scanScreen(
                 root,
@@ -478,7 +483,12 @@ class AutomationAccessibilityService : AccessibilityService() {
             repeat(6) { attempt ->
                 val ob = openBtn
                 if (ob != null) tapTarget(ob) else tapPoint(OPEN_X, OPEN_Y)
-                delay(700)
+                delay(300)
+                if (envelopeFinished()) {
+                    AutomationStateMachine.onClaimFailed("received completely — exit now")
+                    exitFlow()
+                    return
+                }
                 val t = TargetDetection.scanScreen(
                     rootInActiveWindow,
                     prefs.getEnvelopeKeywordsList() + prefs.getSpecialTargetList(),
@@ -514,6 +524,11 @@ class AutomationAccessibilityService : AccessibilityService() {
         var popupMissingSince = 0L
         var lastPopupSeenMs = System.currentTimeMillis()
         while (System.currentTimeMillis() < tapDeadline) {
+            if (envelopeFinished()) {
+                AutomationStateMachine.onClaimFailed("received completely — exit now")
+                exitFlow()
+                return
+            }
             val root = rootInActiveWindow
             val targets = TargetDetection.scanScreen(
                 root,
@@ -784,16 +799,26 @@ class AutomationAccessibilityService : AccessibilityService() {
             if (okNode != null && (hasTips || texts.size < 40)) {
                 tapTarget(okNode)
                 AutomationStateMachine.addLog("Tips dialog — OK tapped", "FLOW")
-                delay(900)
+                delay(350)
                 return
             }
             if (hasTips) {
                 tapPoint(TIPS_OK_X, TIPS_OK_Y)
                 AutomationStateMachine.addLog("Tips dialog — OK tapped (point)", "FLOW")
-                delay(900)
+                delay(350)
                 return
             }
-            delay(300)
+            delay(120)
+        }
+    }
+
+    /** "The lucky money has been received completely" = coins finished.
+     *  v3.5: this is a FAILURE and must exit at once, never wait. */
+    private fun envelopeFinished(): Boolean {
+        val texts = TargetDetection.collectTexts(rootInActiveWindow)
+        return texts.any {
+            it.contains("received completely", ignoreCase = true) ||
+                it.contains("has been received", ignoreCase = true)
         }
     }
 
@@ -801,11 +826,16 @@ class AutomationAccessibilityService : AccessibilityService() {
         AutomationStateMachine.onClaimPending()
         // 15s: the result panel can arrive late (measured on a real capture —
         // Open tapped 10:47:21, panel only appeared after the old 10s window).
-        val deadline = System.currentTimeMillis() + 25_000
+        val deadline = System.currentTimeMillis() + 6_000
         var openRetries = 0
         var lastRetryMs = 0L
         var lastVisualMs = 0L
         while (System.currentTimeMillis() < deadline) {
+            if (envelopeFinished()) {
+                AutomationStateMachine.onClaimFailed("received completely — exit now")
+                if (enteredRoom) exitFlow()
+                return
+            }
             val root = rootInActiveWindow
             val targets = TargetDetection.scanScreen(
                 root,
@@ -817,7 +847,7 @@ class AutomationAccessibilityService : AccessibilityService() {
             // text never reaches the node tree; its big red card does show in
             // a screenshot (measured red 0.49 vs 0.00 for a plain room).
             val vNow = System.currentTimeMillis()
-            if (vNow - lastVisualMs > 700) {
+            if (vNow - lastVisualMs > 350) {
                 lastVisualMs = vNow
                 val bmp = captureScreen()
                 if (bmp != null) {
@@ -828,7 +858,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                             NotificationHelper.triggerClaimSuccessFeedback(
                                 this, prefs.enableSound, prefs.enableVibration
                             )
-                            delay(700)
+                            delay(150)
                             if (enteredRoom) exitFlow()
                             return
                         }
@@ -846,7 +876,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                 NotificationHelper.triggerClaimSuccessFeedback(
                     this, prefs.enableSound, prefs.enableVibration
                 )
-                delay(700)
+                delay(150)
                 if (enteredRoom) exitFlow()
                 return
             }
@@ -858,12 +888,12 @@ class AutomationAccessibilityService : AccessibilityService() {
             // Popup still open — re-tap Open a few times.
             val now = System.currentTimeMillis()
             val openBtn = targets.firstOrNull { it.targetType == TargetDetection.TargetType.OPEN_BUTTON }
-            if (openBtn != null && openRetries < prefs.maxRetries && now - lastRetryMs > 1000) {
+            if (openBtn != null && openRetries < prefs.maxRetries && now - lastRetryMs > 400) {
                 openRetries++
                 lastRetryMs = now
                 tapTarget(openBtn)
             }
-            delay(400)
+            delay(120)
         }
         AutomationStateMachine.onClaimFailed("no confirmation")
         if (enteredRoom) exitFlow()
@@ -872,7 +902,7 @@ class AutomationAccessibilityService : AccessibilityService() {
     private fun isRealConfirmation(target: TargetDetection.IdentifiedTarget): Boolean {
         if (target.targetType != TargetDetection.TargetType.CLAIM_CONFIRMATION) return false
         val s = target.textSnippet.lowercase()
-        return s.contains("received completely") || s.contains("lucky money") ||
+        return s.contains("coins received") ||
             s.contains("coins received") || s.contains("congratulations") ||
             s.contains("deposited into your account")
     }
@@ -901,10 +931,10 @@ class AutomationAccessibilityService : AccessibilityService() {
     private suspend fun exitFlow() {
         // 1) Close the result panel / popup; re-tap the X if the card stays.
         tapPoint(CLOSE_X, CLOSE_Y)
-        delay(900)
+        delay(350)
         if (redCardVisible()) {
             tapPoint(CLOSE_X, 0.75f)
-            delay(900)
+            delay(350)
         }
         // 2) Power → bubbles → Exit, up to 3 attempts at nearby spots.
         // Live evidence (2026-10-21): the (0.92, 0.082) spot lands — the
@@ -918,7 +948,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         var exited = false
         for ((px, py) in powerSpots) {
             tapPoint(px, py)
-            delay(1100)
+            delay(450)
             if (!bubblesVisible()) {
                 AutomationStateMachine.addLog(
                     "Exit: power missed, retrying (lum=${"%.0f".format(lastBubbleLum)})",
@@ -927,7 +957,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                 continue
             }
             tapPoint(EXIT_X, EXIT_Y)
-            delay(1300)
+            delay(500)
             if (outOfRoom()) {
                 exited = true
                 break
@@ -935,7 +965,7 @@ class AutomationAccessibilityService : AccessibilityService() {
             if (bubblesVisible()) {
                 // Bubbles still up — the Exit tap missed the bubble itself.
                 tapPoint(EXIT_X, 0.63f)
-                delay(1300)
+                delay(500)
                 if (outOfRoom()) {
                     exited = true
                     break
@@ -954,7 +984,7 @@ class AutomationAccessibilityService : AccessibilityService() {
             else "Exit flow done — exit unconfirmed [$tail]",
             "FLOW"
         )
-        delay(prefs.cooldownMs)
+        delay(minOf(prefs.cooldownMs, 300L))
     }
 
     /** Is the big red result card / envelope popup still on screen? */
